@@ -10,6 +10,7 @@ RESUMED_RE = re.compile(
     r'(?:mResumedActivity|topResumedActivity|ResumedActivity)[:=]\s*ActivityRecord\{\S+ u\d+ (\S+)')
 DENIAL_MARKERS = ("Permission Denial", "SecurityException", "Requires permission",
                   "requires permission")
+SYSTEM_TAG_RE = re.compile(r"(?:^|\s)[VDIWEF]\s+Activity(?:Task)?Manager\S*\s*:")
 SHOT = "/sdcard/aecs_shot.png"
 UI = "/sdcard/aecs_ui.xml"
 
@@ -23,6 +24,11 @@ def normalize_component(flat: str) -> str:
 
 def is_denied(text: str) -> bool:
     return any(marker in text for marker in DENIAL_MARKERS)
+
+
+def app_log(log: str) -> str:
+    """Drop lines the system logs about intent delivery (START/Displayed records)."""
+    return "\n".join(line for line in log.splitlines() if not SYSTEM_TAG_RE.search(line))
 
 
 def diff_snapshots(before: dict[str, str], after: dict[str, str],

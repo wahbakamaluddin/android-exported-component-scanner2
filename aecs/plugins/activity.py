@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aecs.device.evidence import is_denied
+from aecs.device.evidence import app_log, is_denied
 from aecs.plugins.base import ExploitContext, extra_args, gate, probe_id
 from aecs.proc import Result
 from aecs.report.models import Candidate, Component, ComponentType, Finding, Status
@@ -97,7 +97,7 @@ class ActivityPlugin:
         if failed := self._start_failed(cand, ctx, r):
             return failed
         ctx.wait(2)
-        log, ui = ctx.evidence.logcat(), ctx.evidence.ui_dump()
+        log, ui = app_log(ctx.evidence.logcat()), ctx.evidence.ui_dump()
         hits = []
         for key, probe in probes.items():
             where = [name for name, text in (("logcat", log), ("ui", ui)) if probe in text]
@@ -118,7 +118,7 @@ class ActivityPlugin:
         if failed := self._start_failed(cand, ctx, r):
             return failed
         ctx.wait(3)
-        log, ui = ctx.evidence.logcat(), ctx.evidence.ui_dump()
+        log, ui = app_log(ctx.evidence.logcat()), ctx.evidence.ui_dump()
         ctx.screenshot()
         where = [name for name, text in (("logcat", log), ("ui", ui)) if url in text]
         if where:

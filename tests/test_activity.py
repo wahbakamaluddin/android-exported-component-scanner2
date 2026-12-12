@@ -90,3 +90,12 @@ def test_webview_canary_in_logcat_confirms(tmp_path, monkeypatch):
     cand = Candidate(comp(), "webview-url-injection", NO_PERM, params={"extras": {"url": "String"}})
     f = ActivityPlugin().exploit(cand, make_ctx(fake, tmp_path))
     assert f.status is Status.CONFIRMED
+
+
+def test_webview_canary_only_in_system_start_line_is_not_confirmed(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "probe_id", lambda: "abc")
+    fake = FakeExecutor({"logcat -d": "12-12 10:00:00.000  1000  1100 I ActivityTaskManager: "
+                                      "START u0 {dat=https://example.com/aecs-abc cmp=com.t/.A}"})
+    cand = Candidate(comp(), "webview-url-injection", NO_PERM, params={"extras": {"url": "String"}})
+    f = ActivityPlugin().exploit(cand, make_ctx(fake, tmp_path))
+    assert f.status is Status.CANDIDATE

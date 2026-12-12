@@ -1,5 +1,5 @@
 from aecs.device.evidence import (
-    EvidenceCollector, diff_snapshots, is_denied, normalize_component,
+    EvidenceCollector, app_log, diff_snapshots, is_denied, normalize_component,
 )
 from tests.fakes import FakeExecutor
 
@@ -52,3 +52,13 @@ def test_helpers():
     assert is_denied("java.lang.SecurityException: Permission Denial: starting Intent")
     assert is_denied("Error: Requires permission com.t.X")
     assert not is_denied("Status: ok")
+
+
+def test_app_log_drops_system_delivery_lines_keeps_app_lines():
+    log = (
+        "12-12 10:00:00.000  1000  1100 I ActivityTaskManager: START u0 {dat=https://c.example/x cmp=com.t/.A}\n"
+        "12-12 10:00:00.100  1000  1100 I ActivityManager: Displayed com.t/.A\n"
+        "12-12 10:00:01.000  4242  4242 D WebViewActivity: loading https://c.example/x\n")
+    out = app_log(log)
+    assert "ActivityTaskManager" not in out and "ActivityManager" not in out
+    assert "D WebViewActivity: loading https://c.example/x" in out
