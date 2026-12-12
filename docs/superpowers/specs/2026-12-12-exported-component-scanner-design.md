@@ -18,7 +18,7 @@ The output is lab notes for writing a report; it is not the report itself.
 |---|---|---|
 | Scope of "exploit" | Static analysis + run on device | Needs a device layer and evidence capture |
 | Component types in v1 | Activities, content providers, broadcast receivers, services | One plugin per type |
-| Device | Android emulator (AVD), Google APIs image (rootable) | Snapshot reset between runs; root used only for evidence (state diffs, file pulls) |
+| Device | Android emulator (AVD), Google APIs image (rootable) | Snapshot reset between runs; root used only for evidence (state diffs, file pulls) via `su 0`; adbd stays uid 2000 |
 | Intent delivery | adb shell only (`am`, `content`, `cmd`) | See "Known limitations of adb-only delivery" |
 | Language / tooling | Python 3.12, uv, typer CLI; apktool + jadx for decompilation | No Gradle in the scan path |
 
@@ -32,6 +32,9 @@ The output is lab notes for writing a report; it is not the report itself.
      reported as `confirmed`, even if the adb command succeeds.
    - Every `confirmed` finding carries `delivered_as: "shell (uid 2000)"`. The
      hunter must re-verify from an unprivileged app before submitting.
+   - adbd must not run as root: commands sent as uid 0 skip permission checks
+     and would make every component look exploitable. Root is used only
+     through `su 0`, and only to read evidence.
 2. **No nested Intents or Parcelables.** `am` cannot build them. Intent
    redirection is detection-only (`candidate`) in v1.
 3. **No binding to third-party services.** Bound-only services
@@ -67,8 +70,8 @@ aecs/
     executor.py       Executor protocol; AdbExecutor
     emulator.py       boot AVD, snapshot load, install (incl. install-multiple),
                       launch, uninstall, emulator check (ro.kernel.qemu)
-    evidence.py       pid-filtered logcat slices, screencap, uiautomator dump,
-                      dumpsys activity top, app data-dir snapshots and diffs
+    evidence.py       logcat slices (cleared before each check), screencap, uiautomator dump,
+                      dumpsys activity activities, app data-dir snapshots and diffs
   report/
     models.py         Component, Candidate, Finding, Evidence
     writers.py        findings.json, findings.md
@@ -92,7 +95,7 @@ aecs/
    `code.py` builds the `CodeIndex`.
 2. Each plugin's `detect()` produces `Candidate`s.
 3. Unless `--no-exploit`: verify the device is an emulator (or
-   `--i-own-this-device`), load the clean snapshot, run `adb root`, install
+   `--i-own-this-device`), load the clean snapshot, check that adb shell runs as uid 2000 and `su 0` works, install
    the APK, launch it once to initialize its data dir.
 4. For each candidate, the plugin's `exploit()` runs with evidence capture.
    Pacing: at least 1 s between commands.
@@ -139,7 +142,7 @@ without error is never enough.
 
 | Check | Detect | Exploit | Confirmed when |
 |---|---|---|---|
-| Direct launch | Exported, no effective permission, not the launcher activity | `am start -W -n pkg/cls` | `dumpsys activity top` shows the activity resumed. Screenshot attached. The status stays `candidate` (note: "reachable; sensitivity needs human judgment") because the tool cannot judge whether a screen is sensitive. |
+| Direct launch | Exported, no effective permission, not the launcher activity | `am start -W -n pkg/cls` | `dumpsys activity activities` reports it as the resumed activity. Screenshot attached. The status stays `candidate` (note: "reachable; sensitivity needs human judgment") because the tool cannot judge whether a screen is sensitive. |
 | Extras-driven behavior | Extras read in class | Relaunch with each extra set to `PROBE_<uuid>` (type matched) | Probe appears in pid-filtered logcat or in `uiautomator dump` |
 | WebView URL injection | Extra or `getData()` in a class that calls `loadUrl`/`loadData*` | `am start` with the URL extra or `-d` set to `--canary-url` (default `https://example.com/aecs-<uuid>`) | Canary URL appears in WebView/chromium logcat lines, or in the uiautomator dump. With a hunter-owned canary host, the hunter checks the host's hit log; the tool records the URL to look for. |
 | Intent redirection | Intent from extra reaches `startActivity`/`setResult`/`sendBroadcast` | none | Always `candidate` (adb limitation) |
@@ -149,7 +152,7 @@ without error is never enough.
 | Check | Detect | Exploit | Confirmed when |
 |---|---|---|---|
 | Unprotected read | Exported, read not protected by a non-normal permission | `content query --uri content://<auth>/<path>` for each mined path plus root | Rows returned. Evidence keeps column names, row count, and at most 3 rows with values redacted to type/length |
-| SQL injection | `selection`/`sortOrder`/projection reaches `rawQuery` or a non-strict `SQLiteQueryBuilder` | `--where "1=1) --"`, `--projection "name FROM sqlite_master--"` | `sqlite_master` names returned, or row count > baseline. SQL errors alone → `candidate` |
+| SQL injection | `selection`/`sortOrder`/projection reaches `rawQuery` or a non-strict `SQLiteQueryBuilder` | `--projection "name FROM sqlite_master--"`; boolean pair `--where "(SELECT count(*) FROM sqlite_master) > 0"` / `< 0` | Known `sqlite_master` table names returned (`android_metadata`, `sqlite_sequence`, `room_master_table`), or the true condition returns rows while the false one returns none. SQL errors alone → `candidate` |
 | Path traversal | `openFile`/`openAssetFile` builds a `File` from `getPath()`/`getLastPathSegment()` | `content read --uri content://<auth>/..%2F..%2Fshared_prefs/<file>`, with a file name taken from the app's data-dir listing | Returned bytes match the same file pulled as root |
 | Unprotected write | Exported, write not protected | Only with `--allow-writes`: insert one row with marker `aecs-<uuid>` into a string column, query it, delete it | Marker returned by the follow-up query |
 
@@ -179,7 +182,7 @@ without error is never enough.
 
 ## Safety guards
 
-- Exploitation refuses to run unless `getprop ro.kernel.qemu` is `1`, or
+- Exploitation refuses to run unless `getprop ro.kernel.qemu` or `ro.boot.qemu` is `1`, or
   `--i-own-this-device` is passed.
 - Fixed payload sets per check, with no fuzzing loops and at least 1 s between
   commands.
@@ -193,7 +196,7 @@ without error is never enough.
 
 - All external calls go through `proc.run()` with a timeout, logged to `run.log`.
 - These stop the scan with an actionable message: missing tool (points to
-  `aecs doctor`), emulator not booting, `adb root` unavailable (a Play Store
+  `aecs doctor`), emulator not booting, `su 0` unavailable (a Play Store
   image was used), APK install failure (reports ABI/split cause).
 - A plugin exception or timeout becomes `error` on that check, and the scan
   continues.
@@ -233,7 +236,7 @@ needs only apktool, jadx and Java.
   logcat output, and each plugin's `detect()` and `exploit()` against
   `FakeExecutor` with canned outputs, covering each status path.
 - **Integration (`pytest -m device`):** `testapp/` is a deliberately
-  vulnerable Kotlin app with one vulnerable and one properly protected
+  vulnerable Java app with one vulnerable and one properly protected
   component per check. The test builds it, scans it on the AVD and asserts
   exact statuses per component. Gradle is needed only for this test.
 
