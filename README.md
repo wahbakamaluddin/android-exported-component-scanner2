@@ -29,6 +29,9 @@ Results land in `results/<package>-<timestamp>/`: `findings.md`,
 `findings.json`, `evidence/`, and `run.log`.
 
 Exploitation runs only on an emulator unless you pass `--i-own-this-device`.
+Own-device mode has no snapshot reset: the scan refuses to run when the target
+package is already installed (it would replace the app and the final uninstall
+would delete its data), and it uninstalls the app afterward.
 If the emulator snapshot cannot be saved or loaded, the scan aborts with an
 error.
 

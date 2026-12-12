@@ -27,6 +27,8 @@ def write_markdown(findings: list[Finding], path: Path, meta: dict) -> None:
         f"APK sha256: `{meta['sha256']}`  ",
         f"Scanned: {meta['scanned_at']}  ",
         f"Exploitation: {'on' if meta['exploit'] else 'off (--no-exploit)'}",
+        *([f"Warning: emulator snapshot restore failed: {meta['restore_failed']}  "]
+          if meta.get("restore_failed") else []),
         "",
         "Counts: " + ", ".join(f"{s.value}: {counts[s]}" for s in ORDER if counts[s]),
         "",

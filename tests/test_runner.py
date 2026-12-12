@@ -78,9 +78,10 @@ from aecs.runner import ScanConfig, _device_findings
 @pytest.fixture
 def device(monkeypatch):
     calls = []
-    state = {"emu": True, "exploit_boom": False, "uninstall_boom": False}
+    state = {"installed": False, "emu": True, "exploit_boom": False, "uninstall_boom": False}
     monkeypatch.setattr(runner, "require", lambda n: n)
-    monkeypatch.setattr(runner, "AdbExecutor", lambda adb, serial: FakeExecutor())
+    monkeypatch.setattr(runner, "AdbExecutor", lambda adb, serial: FakeExecutor(
+        {"pm path": "package:/data/app/x/base.apk"} if state["installed"] else {}))
     monkeypatch.setattr(runner.time, "sleep", lambda s: None)
     monkeypatch.setattr(runner.EvidenceCollector, "noisy_files", lambda self, wait=3.0: set())
     monkeypatch.setattr(emulator, "pick_serial", lambda adb, d: "emulator-5554")
@@ -139,6 +140,41 @@ def test_restore_runs_when_uninstall_raises(tmp_path, device):
     state["uninstall_boom"] = True
     _device_findings(_cfg(tmp_path), [], "com.t", [], tmp_path)
     assert calls[-2:] == ["uninstall", "restore"]
+
+
+def test_own_device_refuses_when_package_already_installed(tmp_path, device):
+    calls, state = device
+    state["emu"], state["installed"] = False, True
+    with pytest.raises(DeviceError, match="already installed"):
+        _device_findings(_cfg(tmp_path, own_device=True), [], "com.t", [], tmp_path)
+    assert calls == []
+
+
+def test_restore_failure_is_returned_not_raised(tmp_path, device, monkeypatch):
+    calls, state = device
+
+    def bad_restore(ex):
+        raise DeviceError("restore failed")
+
+    monkeypatch.setattr(emulator, "restore", bad_restore)
+    findings, err = _device_findings(_cfg(tmp_path), [], "com.t", [], tmp_path)
+    assert findings == [] and "restore failed" in err
+
+
+def test_scan_writes_reports_when_restore_fails(tmp_path, monkeypatch):
+    import json
+    from aecs.runner import RestoreFailed, StaticResult
+    from aecs.static.code import CodeIndex
+
+    monkeypatch.setattr(runner, "pick_base_apk", lambda apk: (apk, [apk]))
+    monkeypatch.setattr(runner, "static_phase", lambda base, work: StaticResult(
+        "com.t", "abc", [], CodeIndex(tmp_path)))
+    monkeypatch.setattr(runner, "_device_findings", lambda *a: ([], "DeviceError: restore failed"))
+    with pytest.raises(RestoreFailed, match="restore failed"):
+        runner.scan(ScanConfig(apk=tmp_path / "a.apk", out=tmp_path / "out", work=tmp_path / "w"))
+    [run_dir] = [p for p in (tmp_path / "out").iterdir() if p.is_dir()]
+    assert json.loads((run_dir / "findings.json").read_text())["restore_failed"].endswith("restore failed")
+    assert "restore failed" in (run_dir / "findings.md").read_text()
 
 
 def test_restore_failure_does_not_mask_original(tmp_path, device, monkeypatch):

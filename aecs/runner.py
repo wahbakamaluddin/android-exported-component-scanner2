@@ -32,6 +32,10 @@ PLUGINS: dict[ComponentType, Plugin] = {
 APP_SETTLE_SECONDS = 5
 
 
+class RestoreFailed(DeviceError):
+    pass
+
+
 @dataclass
 class ScanConfig:
     apk: Path
@@ -101,7 +105,7 @@ def exploit_all(cands: list[Candidate], make_ctx: Callable[[str], ExploitContext
 
 
 def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
-                     apks: list[Path], run_dir: Path) -> list[Finding]:
+                     apks: list[Path], run_dir: Path) -> tuple[list[Finding], str | None]:
     adb = require("adb")
     if cfg.avd and not cfg.device and not [d for d in emulator.list_devices(adb) if d.startswith("emulator-")]:
         serial = emulator.boot_avd(require("emulator"), adb, cfg.avd)
@@ -113,7 +117,11 @@ def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
     if not is_emu and not cfg.own_device:
         raise DeviceError("refusing to exploit on a device that is not an emulator; "
                           "pass --i-own-this-device if you own it")
-    failure: BaseException | None = None
+    if not is_emu and ex.shell(["pm", "path", package]).out.strip().startswith("package:"):
+        raise DeviceError(f"{package} is already installed on this device; refusing to replace it, "
+                          "because without an emulator snapshot its data could not be restored")
+    restore_error: str | None = None
+    findings: list[Finding] = []
     try:
         if is_emu:
             emulator.reset_to_clean(ex)
@@ -124,14 +132,11 @@ def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
         evidence = EvidenceCollector(ex, package)
         noisy = evidence.noisy_files()
         options = Options(allow_writes=cfg.allow_writes, canary_url=cfg.canary_url)
-        return exploit_all(
+        findings = exploit_all(
             cands,
             lambda fid: ExploitContext(finding_id=fid, executor=ex, evidence=evidence, package=package,
                                        run_dir=run_dir, options=options, noisy=noisy),
             relaunch=lambda: emulator.launch(ex, package))
-    except BaseException as e:
-        failure = e
-        raise
     finally:
         try:
             emulator.uninstall(ex, package)
@@ -141,9 +146,9 @@ def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
             try:
                 emulator.restore(ex)
             except Exception as e:
-                if failure is None:
-                    raise
-                proc_log(f"cleanup: snapshot restore failed: {type(e).__name__}: {e}\n")
+                restore_error = f"{type(e).__name__}: {e}"
+                proc_log(f"cleanup: snapshot restore failed: {restore_error}\n")
+    return findings, restore_error
 
 
 def scan(cfg: ScanConfig) -> Path:
@@ -158,14 +163,20 @@ def scan(cfg: ScanConfig) -> Path:
         run_dir = cfg.out / f"{st.package}-{stamp}"
         run_dir.mkdir(parents=True)
         cands = detect_all(st.components, st.code)
+        restore_error = None
         if cfg.exploit:
-            findings = _device_findings(cfg, cands, st.package, apks, run_dir)
+            findings, restore_error = _device_findings(cfg, cands, st.package, apks, run_dir)
         else:
             findings = exploit_all(cands, None, exploit=False)
         meta = {"package": st.package, "sha256": st.sha256,
                 "scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "exploit": cfg.exploit}
+        if restore_error:
+            meta["restore_failed"] = restore_error
         write_json(findings, run_dir / "findings.json", meta)
         write_markdown(findings, run_dir / "findings.md", meta)
+        if restore_error:
+            raise RestoreFailed(f"emulator snapshot restore failed ({restore_error}); the emulator "
+                                f"may be dirty; reports were written to {run_dir}")
         return run_dir
     finally:
         set_log(None)
