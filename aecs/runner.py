@@ -14,7 +14,7 @@ from aecs.plugins.base import ExploitContext, Options, Plugin
 from aecs.plugins.provider import ProviderPlugin
 from aecs.plugins.receiver import ReceiverPlugin
 from aecs.plugins.service import ServicePlugin
-from aecs.proc import set_log
+from aecs.proc import _log as proc_log, set_log
 from aecs.report.models import Candidate, Component, ComponentType, Finding, Status
 from aecs.report.writers import write_json, write_markdown
 from aecs.static.code import CodeIndex
@@ -79,20 +79,23 @@ def exploit_all(cands: list[Candidate], make_ctx: Callable[[str], ExploitContext
             notes = [] if cand.final_status is not None else ["static only (--no-exploit)"]
             findings.append(Finding.from_candidate(fid, cand, cand.final_status or Status.CANDIDATE, notes=notes))
             continue
-        ctx = make_ctx(fid)
-        ctx.evidence.clear_logcat()
         try:
-            finding = plugins[cand.component.type].exploit(cand, ctx)
-        except Exception as e:  # one broken check must not stop the scan
-            finding = ctx.finding(cand, Status.ERROR, [f"{type(e).__name__}: {e}"])
-        crash = ctx.evidence.crash(ctx.evidence.logcat())
-        if crash:
-            rel = ctx.save("crash.txt", crash)
-            finding.status = Status.CRASH
-            finding.notes.append("target crashed during this check; see crash.txt")
-            if rel not in finding.evidence:
-                finding.evidence.append(rel)
-            relaunch()
+            ctx = make_ctx(fid)
+            ctx.evidence.clear_logcat()
+            try:
+                finding = plugins[cand.component.type].exploit(cand, ctx)
+            except Exception as e:  # one broken check must not stop the scan
+                finding = ctx.finding(cand, Status.ERROR, [f"{type(e).__name__}: {e}"])
+            crash = ctx.evidence.crash(ctx.evidence.logcat())
+            if crash:
+                rel = ctx.save("crash.txt", crash)
+                finding.status = Status.CRASH
+                finding.notes.append("target crashed during this check; see crash.txt")
+                if rel not in finding.evidence:
+                    finding.evidence.append(rel)
+                relaunch()
+        except Exception as e:
+            finding = Finding.from_candidate(fid, cand, Status.ERROR, notes=[f"{type(e).__name__}: {e}"])
         findings.append(finding)
     return findings
 
@@ -110,9 +113,10 @@ def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
     if not is_emu and not cfg.own_device:
         raise DeviceError("refusing to exploit on a device that is not an emulator; "
                           "pass --i-own-this-device if you own it")
-    if is_emu:
-        emulator.reset_to_clean(ex)
+    failure: BaseException | None = None
     try:
+        if is_emu:
+            emulator.reset_to_clean(ex)
         emulator.prepare_shell(ex)
         emulator.install(ex, apks)
         emulator.launch(ex, package)
@@ -125,10 +129,21 @@ def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
             lambda fid: ExploitContext(finding_id=fid, executor=ex, evidence=evidence, package=package,
                                        run_dir=run_dir, options=options, noisy=noisy),
             relaunch=lambda: emulator.launch(ex, package))
+    except BaseException as e:
+        failure = e
+        raise
     finally:
-        emulator.uninstall(ex, package)
+        try:
+            emulator.uninstall(ex, package)
+        except Exception as e:
+            proc_log(f"cleanup: uninstall failed: {type(e).__name__}: {e}\n")
         if is_emu:
-            emulator.restore(ex)
+            try:
+                emulator.restore(ex)
+            except Exception as e:
+                if failure is None:
+                    raise
+                proc_log(f"cleanup: snapshot restore failed: {type(e).__name__}: {e}\n")
 
 
 def scan(cfg: ScanConfig) -> Path:
