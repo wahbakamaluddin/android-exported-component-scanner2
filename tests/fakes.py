@@ -66,3 +66,15 @@ def code_with(tmp_path: Path, classes: dict[str, str]) -> CodeIndex:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(src)
     return CodeIndex(root)
+
+
+def make_ctx(fake, tmp_path: Path, finding_id: str = "001", package: str = "com.t",
+             noisy: set[str] | None = None, **opts):
+    from aecs.device.evidence import EvidenceCollector
+    from aecs.plugins.base import ExploitContext, Options
+
+    return ExploitContext(
+        finding_id=finding_id, executor=fake,
+        evidence=EvidenceCollector(fake, package, sleep=lambda s: None),
+        package=package, run_dir=tmp_path, options=Options(**opts),
+        noisy=noisy or set(), sleep=lambda s: None)
