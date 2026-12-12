@@ -56,3 +56,16 @@ def test_annotate_and_for_path():
     # a path-permission restricts a path the provider leaves open for writes
     assert for_path(p, "files/x", "write").level is PermLevel.PRIVILEGED
     assert for_path(p, "", "write").level is PermLevel.NONE
+
+
+def test_bad_hex_protection_level_is_privileged():
+    assert level_from_protection("0xZZ") is PermLevel.PRIVILEGED
+
+
+def test_odd_path_pattern_matches_conservatively():
+    from aecs.report.models import Component, ComponentType, PathPermission, PermInfo
+    weak = PermInfo("w", PermLevel.NORMAL)
+    pp = PathPermission(path_pattern="*foo", read=weak, write=weak)
+    c = Component(type=ComponentType.PROVIDER, name="P", cls="P", package="p", exported=True,
+                  read_perm=PermInfo("s", PermLevel.PRIVILEGED), path_permissions=[pp])
+    assert for_path(c, "anything", "read") == weak

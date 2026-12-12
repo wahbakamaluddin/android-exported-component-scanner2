@@ -24,7 +24,10 @@ def _framework() -> dict[str, str]:
 def level_from_protection(pl: str) -> PermLevel:
     pl = (pl or "").strip()
     if pl.lower().startswith("0x"):
-        return _HEX_BASE.get(int(pl, 16) & 0xF, PermLevel.NORMAL)
+        try:
+            return _HEX_BASE.get(int(pl, 16) & 0xF, PermLevel.NORMAL)
+        except ValueError:
+            return PermLevel.PRIVILEGED
     parts = {p.strip().lower() for p in re.split(r"[|,]", pl) if p.strip()}
     if parts & _PRIVILEGED_NAMES:
         return PermLevel.PRIVILEGED
@@ -75,7 +78,10 @@ def _matches(pp: PathPermission, path: str) -> bool:
     if pp.path_prefix is not None:
         return path.startswith(pp.path_prefix)
     if pp.path_pattern is not None:
-        return re.fullmatch(_pattern_to_regex(pp.path_pattern), path) is not None
+        try:
+            return re.fullmatch(_pattern_to_regex(pp.path_pattern), path) is not None
+        except re.error:
+            return True
     return False
 
 

@@ -56,3 +56,16 @@ def test_scan_reports_known_errors(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "scan", boom)
     result = cli_runner.invoke(cli.app, ["scan", str(apk)])
     assert result.exit_code == 2 and "no running emulator" in result.output
+
+
+def test_unexpected_error_is_one_line_exit_2(tmp_path, monkeypatch):
+    apk = tmp_path / "a.apk"
+    apk.write_bytes(b"x")
+
+    def boom(cfg):
+        raise RuntimeError("oops\nsecond line")
+
+    monkeypatch.setattr(runner, "scan", boom)
+    result = cli_runner.invoke(cli.app, ["scan", str(apk)])
+    assert result.exit_code == 2 and "(see run.log)" in result.output
+    assert "second line" not in result.output and "Traceback" not in result.output

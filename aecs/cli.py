@@ -38,6 +38,10 @@ def scan(
     except (ToolMissing, DeviceError, DecompileError, ProcTimeout, ValueError) as e:
         typer.echo(f"error: {e}", err=True)
         raise typer.Exit(2)
+    except Exception as e:
+        first = (str(e).splitlines() or [type(e).__name__])[0]
+        typer.echo(f"error: {first} (see run.log)", err=True)
+        raise typer.Exit(2)
     typer.echo(f"results: {run_dir}")
 
 
