@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from aecs.device.evidence import app_log, is_denied
-from aecs.plugins.base import ExploitContext, extra_args, gate, probe_id
+from aecs.plugins.base import ExploitContext, extra_args, gate, probe_extras, probe_id
 from aecs.proc import Result
 from aecs.report.models import Candidate, Component, ComponentType, Finding, Status
 from aecs.static.code import CodeIndex
@@ -83,14 +83,7 @@ class ActivityPlugin:
 
     def _extras(self, cand: Candidate, ctx: ExploitContext) -> Finding:
         pid = probe_id()
-        probes: dict[str, str] = {}
-
-        def value(key: str) -> str:
-            probes[key] = f"PROBE_{pid}_{len(probes)}"
-            return probes[key]
-
-        args, unsupported = extra_args(cand.params["extras"], value)
-        notes = [f"cannot set via am: {', '.join(unsupported)}"] if unsupported else []
+        args, probes, notes = probe_extras(cand.params["extras"], pid)
         if not args:
             return ctx.finding(cand, Status.CANDIDATE, [*notes, "no extras settable via am"])
         r = self._start(cand, ctx, args)

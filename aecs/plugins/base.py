@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
-from aecs.device.evidence import EvidenceCollector
+from aecs.device.evidence import EvidenceCollector, app_log, diff_snapshots, is_denied
 from aecs.device.executor import Executor
 from aecs.proc import Result
 from aecs.report.models import Candidate, Component, ComponentType, Finding, PermInfo, PermLevel, Status
@@ -15,6 +16,7 @@ from aecs.static.code import CodeIndex
 SHELL_UID = "shell (uid 2000)"
 AM_EXTRA_FLAGS = {"String": "--es", "Int": "--ei", "Long": "--el", "Boolean": "--ez", "Float": "--ef"}
 PROBE_NUMBERS = {"Int": "13371337", "Long": "13371337", "Boolean": "true", "Float": "13.37"}
+MAX_ACTIONS = 5
 
 
 class Plugin(Protocol):
@@ -94,6 +96,27 @@ def extra_args(extras: dict[str, str], string_value: Callable[[str], str]) -> tu
     return args, unsupported
 
 
+def probe_extras(extras: dict[str, str], pid: str) -> tuple[list[str], dict[str, str], list[str]]:
+    """Build `am` extra flags with unique String probes.
+
+    Returns (args, {extra key: probe value}, notes about extras `am` cannot set).
+    """
+    probes: dict[str, str] = {}
+
+    def value(key: str) -> str:
+        probes[key] = f"PROBE_{pid}_{len(probes)}"
+        return probes[key]
+
+    args, unsupported = extra_args(extras, value)
+    notes = [f"cannot set via am: {', '.join(unsupported)}"] if unsupported else []
+    return args, probes, notes
+
+
+def filter_actions(comp: Component) -> list[str]:
+    """The component's intent-filter actions, sorted and capped at MAX_ACTIONS."""
+    return sorted({a for f in comp.intent_filters for a in f.actions})[:MAX_ACTIONS]
+
+
 def gate(comp: Component, perm: PermInfo) -> tuple[Status | None, list[str]]:
     """Decide before exploitation. None means: go ahead and exploit."""
     if not comp.enabled:
@@ -111,3 +134,35 @@ def gate(comp: Component, perm: PermInfo) -> tuple[Status | None, list[str]]:
         return None, [f"guarded by normal permission {perm.name}: any app can request it; the shell UID "
                       f"may not hold it, so `blocked` here does not prove the component is safe"]
     return None, []
+
+
+def state_change(cand: Candidate, ctx: ExploitContext, send: Callable[[], list[str]],
+                 probes: list[str]) -> Finding:
+    """Snapshot app data, run send(), and confirm on a data change or a probe in logcat."""
+    before = ctx.evidence.data_snapshot()
+    outputs = send()
+    ctx.wait(2)
+    after = ctx.evidence.data_snapshot()
+    raw_log = ctx.evidence.logcat()
+    log = app_log(raw_log)
+    changes = diff_snapshots(before, after, ctx.noisy)
+    seen = [p for p in probes if p in log]
+    c = cand.component
+    log_denied = any("Permission Denial" in line and (c.name in line or f"/.{c.short}" in line)
+                     for line in raw_log.splitlines())
+    if not changes and not seen:
+        if (outputs and all(is_denied(o) for o in outputs)) or log_denied:
+            ctx.save("delivery.txt", "\n---\n".join(outputs))
+            return ctx.finding(cand, Status.BLOCKED, ["delivery denied by the system"])
+        if outputs and all("Error" in o for o in outputs):
+            ctx.save("delivery.txt", "\n---\n".join(outputs))
+            return ctx.finding(cand, Status.ERROR, [f"am reported an error: {outputs[0].strip()[:200]}"])
+        return ctx.finding(cand, Status.CANDIDATE, ["delivered; no app data change or probe observed"])
+    notes = []
+    if changes:
+        ctx.save("data-diff.json", json.dumps(changes, indent=2))
+        notes.append("app data changed: " + ", ".join(f"{p} ({k})" for p, k in changes.items()))
+    if seen:
+        notes.append(f"{len(seen)} probe value(s) observed in logcat")
+    ctx.save("logcat.txt", log)
+    return ctx.finding(cand, Status.CONFIRMED, notes)
