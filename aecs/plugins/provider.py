@@ -117,7 +117,7 @@ class ProviderPlugin:
                 continue
             names = {row.get("name") for row in parse_rows(r.out)}
             if names & SQLITE_TABLES:
-                ctx.save("sqlite_master-names.txt", "\n".join(sorted(n for n in names if n)))
+                ctx.save("sqlite_master-names.txt", "\n".join(sorted(names & SQLITE_TABLES)))
                 return ctx.finding(cand, Status.CONFIRMED, [
                     f"projection injection on {uri} returned sqlite_master table names"])
             true_rows = parse_rows(self._query(
@@ -167,10 +167,19 @@ class ProviderPlugin:
             if is_denied(r.out + r.err):
                 continue
             where = f"{col}='{marker}'"
-            found = parse_rows(self._query(ctx, uri, "--where", where).out)
-            ctx.deliver(["content", "delete", "--uri", uri, "--where", where])
-            if found:
+            delete = ["content", "delete", "--uri", uri, "--where", where]
+            try:
+                found = parse_rows(self._query(ctx, uri, "--where", where).out)
+            finally:
+                ctx.deliver(delete)
+            if not found:
+                continue
+            remaining = parse_rows(self._query(ctx, uri, "--where", where).out)
+            if remaining:
                 return ctx.finding(cand, Status.CONFIRMED, [
-                    f"inserted and removed a marker row in {uri} (column {col})"])
+                    f"inserted a marker row in {uri} (column {col}); marker row may remain: "
+                    f"delete it manually with: {ctx.executor.replay(delete)}"])
+            return ctx.finding(cand, Status.CONFIRMED, [
+                f"inserted and removed a marker row in {uri} (column {col})"])
         return ctx.finding(cand, Status.CANDIDATE, [
             "no write confirmed (needs a path that returns rows to learn a column name)"])

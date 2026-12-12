@@ -72,6 +72,8 @@ def test_sqli_projection_confirms(tmp_path):
     fake = FakeExecutor({"sqlite_master--": "Row: 0 name=android_metadata\nRow: 1 name=notes"})
     f = ProviderPlugin().exploit(_cand("provider-sqli"), make_ctx(fake, tmp_path))
     assert f.status is Status.CONFIRMED
+    saved = (tmp_path / f.evidence[0]).read_text()
+    assert "android_metadata" in saved and "notes" not in saved
 
 
 def test_sqli_boolean_pair_confirms(tmp_path):
@@ -105,12 +107,56 @@ def test_write_needs_flag(tmp_path):
     assert fake.delivered() == []
 
 
+def _write_fake(find, recheck):
+    fake = FakeExecutor({"content query --uri content://com.t.a": "Row: 0 _id=1, title=a"})
+    fake.on("deliver: content query --uri content://com.t.a --where", find, recheck)
+    return fake
+
+
 def test_write_marker_inserted_found_and_deleted(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "probe_id", lambda: "abc")
-    fake = FakeExecutor({"content query --uri content://com.t.a": "Row: 0 _id=1, title=a"})
-    fake.on("deliver: content query --uri content://com.t.a --where", "Row: 0 _id=9, title=aecs-abc")
+    fake = _write_fake("Row: 0 _id=9, title=aecs-abc", "No result found.")
     f = ProviderPlugin().exploit(_cand("provider-write"), make_ctx(fake, tmp_path, allow_writes=True))
     assert f.status is Status.CONFIRMED
+    assert any("inserted and removed" in n for n in f.notes)
     sent = fake.delivered()
     assert any("--bind title:s:aecs-abc" in s for s in sent)
-    assert sent[-1].startswith("content delete --uri content://com.t.a --where")
+    assert sent[-2].startswith("content delete --uri content://com.t.a --where")
+    assert sent[-1].startswith("content query")
+
+
+def test_write_delete_runs_when_find_returns_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "probe_id", lambda: "abc")
+    fake = _write_fake("No result found.", "No result found.")
+    f = ProviderPlugin().exploit(_cand("provider-write"), make_ctx(fake, tmp_path, allow_writes=True))
+    assert f.status is Status.CANDIDATE
+    assert any(s.startswith("content delete") for s in fake.delivered())
+
+
+def test_write_delete_runs_when_find_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "probe_id", lambda: "abc")
+    fake = _write_fake("", "")
+    ctx = make_ctx(fake, tmp_path, allow_writes=True)
+    real = ctx.deliver
+
+    def deliver(args):
+        if args[:2] == ["content", "query"] and "--where" in args:
+            raise RuntimeError("adb died")
+        return real(args)
+
+    ctx.deliver = deliver
+    try:
+        ProviderPlugin().exploit(_cand("provider-write"), ctx)
+    except RuntimeError:
+        pass
+    assert any(s.startswith("content delete") for s in fake.delivered())
+
+
+def test_write_remaining_marker_gets_manual_delete_note(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "probe_id", lambda: "abc")
+    row = "Row: 0 _id=9, title=aecs-abc"
+    fake = _write_fake(row, row)
+    f = ProviderPlugin().exploit(_cand("provider-write"), make_ctx(fake, tmp_path, allow_writes=True))
+    assert f.status is Status.CONFIRMED
+    assert any("marker row may remain: delete it manually with: adb shell" in n for n in f.notes)
+    assert not any("inserted and removed" in n for n in f.notes)
