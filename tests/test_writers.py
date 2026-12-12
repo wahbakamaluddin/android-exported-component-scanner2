@@ -31,3 +31,17 @@ def test_json_and_markdown(tmp_path):
     assert "re-verify from an unprivileged app" in md
     assert "[evidence/001/screen.png](evidence/001/screen.png)" in md
     assert "confirmed: 1" in md
+
+
+def test_markdown_marks_unattempted_finding(tmp_path):
+    write_markdown([_f("1", Status.CANDIDATE)], tmp_path / "f.md", META)
+    md = (tmp_path / "f.md").read_text()
+    assert "- Replay: none (nothing was sent to the device for this check)" in md
+    assert "Delivered as" not in md
+
+
+def test_markdown_replay_without_delivered_as(tmp_path):
+    write_markdown([_f("1", Status.CONFIRMED, replay=["adb shell id"])], tmp_path / "f.md", META)
+    md = (tmp_path / "f.md").read_text()
+    assert "- Delivered as: unknown" in md
+    assert "Replay: none" not in md

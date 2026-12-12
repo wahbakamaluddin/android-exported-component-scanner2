@@ -40,6 +40,10 @@ def write_markdown(findings: list[Finding], path: Path, meta: dict) -> None:
         ]
         if f.delivered_as:
             lines.append(f"- Delivered as: {f.delivered_as}; re-verify from an unprivileged app before reporting")
+        elif f.replay:
+            lines.append("- Delivered as: unknown")
+        if not f.replay:
+            lines.append("- Replay: none (nothing was sent to the device for this check)")
         lines += [f"- {note}" for note in f.notes]
         if f.evidence:
             lines.append("- Evidence: " + ", ".join(f"[{e}]({e})" for e in f.evidence))
