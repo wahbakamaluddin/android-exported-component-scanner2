@@ -74,15 +74,22 @@ def prepare_shell(ex: Executor, sleep=time.sleep) -> None:
                           "(not Google Play) system image")
 
 
+def _console_ok(r, action: str) -> None:
+    out = r.out + r.err
+    if "KO" in out or "OK" not in out:
+        raise DeviceError(f"snapshot {action} failed: {out.strip()[-500:] or 'no output'}")
+
+
 def reset_to_clean(ex: Executor, sleep=time.sleep) -> None:
-    if SNAPSHOT in ex.adb(["emu", "avd", "snapshot", "list"]).out:
+    listing = ex.adb(["emu", "avd", "snapshot", "list"]).out
+    if SNAPSHOT in {tok for line in listing.splitlines() for tok in line.split()}:
         restore(ex, sleep)
     else:
-        ex.adb(["emu", "avd", "snapshot", "save", SNAPSHOT], timeout=300)
+        _console_ok(ex.adb(["emu", "avd", "snapshot", "save", SNAPSHOT], timeout=300), "save")
 
 
 def restore(ex: Executor, sleep=time.sleep) -> None:
-    ex.adb(["emu", "avd", "snapshot", "load", SNAPSHOT], timeout=300)
+    _console_ok(ex.adb(["emu", "avd", "snapshot", "load", SNAPSHOT], timeout=300), "load")
     wait_boot(ex, sleep=sleep)
 
 

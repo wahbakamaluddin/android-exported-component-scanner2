@@ -57,12 +57,32 @@ def test_prepare_shell_without_su_fails():
 
 
 def test_reset_saves_then_loads():
-    fake = FakeExecutor({"getprop sys.boot_completed": "1"})
+    fake = FakeExecutor({"snapshot save": "OK", "getprop sys.boot_completed": "1"})
     mod.reset_to_clean(fake, **NOSLEEP)
     assert "adb: emu avd snapshot save aecs-clean" in fake.calls
-    fake = FakeExecutor({"snapshot list": "ID TAG\naecs-clean\nOK", "getprop sys.boot_completed": "1"})
+    fake = FakeExecutor({"snapshot list": "ID TAG\naecs-clean\nOK", "snapshot load": "OK",
+                         "getprop sys.boot_completed": "1"})
     mod.reset_to_clean(fake, **NOSLEEP)
     assert "adb: emu avd snapshot load aecs-clean" in fake.calls
+
+
+def test_reset_save_failure_raises():
+    with pytest.raises(mod.DeviceError, match="save failed"):
+        mod.reset_to_clean(FakeExecutor({"snapshot save": "KO: no space"}), **NOSLEEP)
+
+
+def test_reset_load_failure_raises():
+    fake = FakeExecutor({"snapshot list": "aecs-clean\nOK", "snapshot load": "KO: bad",
+                         "getprop sys.boot_completed": "1"})
+    with pytest.raises(mod.DeviceError, match="load failed"):
+        mod.reset_to_clean(fake, **NOSLEEP)
+
+
+def test_similar_snapshot_name_triggers_save():
+    fake = FakeExecutor({"snapshot list": "ID TAG\naecs-clean-old\nOK", "snapshot save": "OK"})
+    mod.reset_to_clean(fake, **NOSLEEP)
+    assert "adb: emu avd snapshot save aecs-clean" in fake.calls
+    assert not any("snapshot load" in c for c in fake.calls)
 
 
 def test_install_single_split_and_failure():
