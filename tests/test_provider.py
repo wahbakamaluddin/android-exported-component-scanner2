@@ -125,9 +125,26 @@ def test_write_marker_inserted_found_and_deleted(tmp_path, monkeypatch):
     assert sent[-1].startswith("content query")
 
 
-def test_write_delete_runs_when_find_returns_nothing(tmp_path, monkeypatch):
+def test_write_no_returned_uri_and_no_marker_row_means_no_delete(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "probe_id", lambda: "abc")
     fake = _write_fake("No result found.", "No result found.")
+    f = ProviderPlugin().exploit(_cand("provider-write"), make_ctx(fake, tmp_path, allow_writes=True))
+    assert f.status is Status.CANDIDATE
+    assert not any(s.startswith("content delete") for s in fake.delivered())
+
+
+def test_write_ignoring_selection_without_marker_is_not_confirmed(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "probe_id", lambda: "abc")
+    fake = _write_fake("Row: 0 _id=1, title=a", "Row: 0 _id=1, title=a")
+    f = ProviderPlugin().exploit(_cand("provider-write"), make_ctx(fake, tmp_path, allow_writes=True))
+    assert f.status is Status.CANDIDATE
+    assert not any(s.startswith("content delete") for s in fake.delivered())
+
+
+def test_write_delete_runs_when_insert_returned_uri_but_find_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "probe_id", lambda: "abc")
+    fake = _write_fake("No result found.", "No result found.")
+    fake.on("content insert", "Result: content://com.t.a/items/9")
     f = ProviderPlugin().exploit(_cand("provider-write"), make_ctx(fake, tmp_path, allow_writes=True))
     assert f.status is Status.CANDIDATE
     assert any(s.startswith("content delete") for s in fake.delivered())
@@ -160,3 +177,30 @@ def test_write_remaining_marker_gets_manual_delete_note(tmp_path, monkeypatch):
     assert f.status is Status.CONFIRMED
     assert any("marker row may remain: delete it manually with: adb shell" in n for n in f.notes)
     assert not any("inserted and removed" in n for n in f.notes)
+
+
+def test_sqli_boolean_false_query_error_is_not_confirmed(tmp_path):
+    fake = FakeExecutor({"> 0": "Row: 0 _id=1", "< 0": "java.lang.IllegalArgumentException: bad"})
+    f = ProviderPlugin().exploit(_cand("provider-sqli"), make_ctx(fake, tmp_path))
+    assert f.status is Status.CANDIDATE
+
+
+def test_sqli_boolean_false_query_empty_output_is_not_confirmed(tmp_path):
+    fake = FakeExecutor({"> 0": "Row: 0 _id=1", "< 0": ""})
+    f = ProviderPlugin().exploit(_cand("provider-sqli"), make_ctx(fake, tmp_path))
+    assert f.status is Status.CANDIDATE
+
+
+def test_sqli_boolean_denied_false_query_is_not_confirmed(tmp_path):
+    fake = FakeExecutor({"> 0": "Row: 0 _id=1", "< 0": "No result found.\nSecurityException: Permission Denial"})
+    f = ProviderPlugin().exploit(_cand("provider-sqli"), make_ctx(fake, tmp_path))
+    assert f.status is Status.CANDIDATE
+
+
+def test_sqli_boolean_saves_counts_and_shapes(tmp_path):
+    fake = FakeExecutor({"> 0": "Row: 0 _id=1, title=secret", "< 0": "No result found."})
+    f = ProviderPlugin().exploit(_cand("provider-sqli"), make_ctx(fake, tmp_path))
+    saved = json.loads((tmp_path / f.evidence[0]).read_text())
+    assert f.evidence[0].endswith("sqli-boolean.json")
+    assert saved["true_query"]["row_count"] == 1 and saved["false_query"]["row_count"] == 0
+    assert "secret" not in json.dumps(saved)

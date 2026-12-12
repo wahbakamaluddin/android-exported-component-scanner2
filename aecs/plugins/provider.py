@@ -18,6 +18,19 @@ MAX_PATHS = 10
 TRAVERSAL_DEPTH = 8
 
 
+NO_RESULT = "No result found."
+ERROR_MARKERS = ("Exception", "Error")
+
+
+def _failed(r: Result) -> bool:
+    text = r.out + r.err
+    return is_denied(text) or any(m in text for m in ERROR_MARKERS)
+
+
+def _marker_rows(out: str, marker: str) -> list[dict[str, str]]:
+    return [row for row in parse_rows(out) if any(marker in v for v in row.values())]
+
+
 def content_uri(auth: str, path: str) -> str:
     return f"content://{auth}/{path}" if path else f"content://{auth}"
 
@@ -120,11 +133,14 @@ class ProviderPlugin:
                 ctx.save("sqlite_master-names.txt", "\n".join(sorted(names & SQLITE_TABLES)))
                 return ctx.finding(cand, Status.CONFIRMED, [
                     f"projection injection on {uri} returned sqlite_master table names"])
-            true_rows = parse_rows(self._query(
-                ctx, uri, "--where", "(SELECT count(*) FROM sqlite_master) > 0").out)
-            false_rows = parse_rows(self._query(
-                ctx, uri, "--where", "(SELECT count(*) FROM sqlite_master) < 0").out)
-            if true_rows and not false_rows:
+            true_r = self._query(ctx, uri, "--where", "(SELECT count(*) FROM sqlite_master) > 0")
+            false_r = self._query(ctx, uri, "--where", "(SELECT count(*) FROM sqlite_master) < 0")
+            true_rows = parse_rows(true_r.out)
+            if (true_rows and NO_RESULT in false_r.out and not parse_rows(false_r.out)
+                    and not any(_failed(x) for x in (true_r, false_r))):
+                ctx.save("sqli-boolean.json", json.dumps({
+                    "uri": uri, "true_query": {**redact(true_rows)},
+                    "false_query": {**redact([])}}, indent=2))
                 return ctx.finding(cand, Status.CONFIRMED, [
                     f"boolean subquery on sqlite_master in selection changes results on {uri} "
                     f"({len(true_rows)} vs 0 rows)"])
@@ -166,15 +182,18 @@ class ProviderPlugin:
             r = ctx.deliver(["content", "insert", "--uri", uri, "--bind", f"{col}:s:{marker}"])
             if is_denied(r.out + r.err):
                 continue
+            returned_uri = "Result: content://" in r.out
             where = f"{col}='{marker}'"
             delete = ["content", "delete", "--uri", uri, "--where", where]
+            found: list[dict[str, str]] | None = None
             try:
-                found = parse_rows(self._query(ctx, uri, "--where", where).out)
+                found = _marker_rows(self._query(ctx, uri, "--where", where).out, marker)
             finally:
-                ctx.deliver(delete)
+                if returned_uri or found is None or found:
+                    ctx.deliver(delete)
             if not found:
                 continue
-            remaining = parse_rows(self._query(ctx, uri, "--where", where).out)
+            remaining = _marker_rows(self._query(ctx, uri, "--where", where).out, marker)
             if remaining:
                 return ctx.finding(cand, Status.CONFIRMED, [
                     f"inserted a marker row in {uri} (column {col}); marker row may remain: "
