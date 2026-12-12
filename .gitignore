@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.aecs-cache/
+results/
+testapp/.gradle/
+testapp/build/
+testapp/app/build/
+testapp/local.properties
