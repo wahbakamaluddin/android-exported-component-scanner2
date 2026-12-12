@@ -166,13 +166,13 @@ def test_run_captures_output_and_logs(tmp_path):
     log = tmp_path / "run.log"
     proc.set_log(log)
     try:
-        r = proc.run([sys.executable, "-c", "import sys; print('hi'); sys.exit(3)"])
+        r = proc.run([sys.executable, "-c", 'import sys; print("hi"); sys.exit(3)'])
     finally:
         proc.set_log(None)
     assert r.out.strip() == "hi"
     assert r.code == 3 and not r.ok
     text = log.read_text()
-    assert "print('hi')" in text and "[exit 3]" in text
+    assert 'print("hi")' in text and "[exit 3]" in text
 
 
 def test_missing_tool_raises():
@@ -1937,7 +1937,8 @@ def gate(comp: Component, perm: PermInfo) -> tuple[Status | None, list[str]]:
         return Status.CANDIDATE, [
             f"permission {perm.name} is not defined in this APK; another app may be able to define it"]
     if perm.level is PermLevel.DANGEROUS:
-        return None, [f"guarded by dangerous permission {perm.name}: an attacker app needs the user to grant it"]
+        return Status.CANDIDATE, [f"guarded by dangerous permission {perm.name}: not exploited, because the shell "
+                                  f"UID holds many dangerous permissions that an attacker app would need the user to grant"]
     if perm.level is PermLevel.NORMAL:
         return None, [f"guarded by normal permission {perm.name}: any app can request it; the shell UID "
                       f"may not hold it, so `blocked` here does not prove the component is safe"]
@@ -3057,7 +3058,7 @@ git commit -m "feat: findings.json and findings.md writers"
 
 `tests/test_runner.py`:
 ```python
-from aecs.report.models import NO_PERM, Candidate, ComponentType, Finding, Status
+from aecs.report.models import NO_PERM, Candidate, ComponentType, Status
 from aecs.runner import detect_all, exploit_all
 from tests.fakes import FakeExecutor, comp, make_ctx
 
@@ -3117,10 +3118,10 @@ def test_crash_marks_and_relaunches(tmp_path):
     assert any(e.endswith("crash.txt") for e in f.evidence)
 
 
-def test_crash_keeps_confirmed(tmp_path):
+def test_crash_overrides_confirmed(tmp_path):
     fake = FakeExecutor({"logcat -d": CRASH_LOG})
     (f,), _ = _run(tmp_path, FakePlugin(Status.CONFIRMED), [Candidate(comp(), "c", NO_PERM)], fake)
-    assert f.status is Status.CONFIRMED
+    assert f.status is Status.CRASH
     assert any("crashed" in n for n in f.notes)
 ```
 
@@ -3223,8 +3224,7 @@ def exploit_all(cands: list[Candidate], make_ctx: Callable[[str], ExploitContext
         crash = ctx.evidence.crash(ctx.evidence.logcat())
         if crash:
             rel = ctx.save("crash.txt", crash)
-            if finding.status is not Status.CONFIRMED:
-                finding.status = Status.CRASH
+            finding.status = Status.CRASH
             finding.notes.append("target crashed during this check; see crash.txt")
             if rel not in finding.evidence:
                 finding.evidence.append(rel)
@@ -3248,9 +3248,9 @@ def _device_findings(cfg: ScanConfig, cands: list[Candidate], package: str,
                           "pass --i-own-this-device if you own it")
     if is_emu:
         emulator.reset_to_clean(ex)
-    emulator.prepare_shell(ex)
-    emulator.install(ex, apks)
     try:
+        emulator.prepare_shell(ex)
+        emulator.install(ex, apks)
         emulator.launch(ex, package)
         time.sleep(APP_SETTLE_SECONDS)
         evidence = EvidenceCollector(ex, package)
@@ -3579,7 +3579,7 @@ git commit -m "feat: aecs CLI with scan and doctor commands"
 ### Task 14: Vulnerable test app and device integration test
 
 **Files:**
-- Create: `testapp/settings.gradle`, `testapp/build.gradle`, `testapp/gradle.properties`, `testapp/app/build.gradle`, `testapp/app/src/main/AndroidManifest.xml`, `testapp/app/src/main/java/com/aecs/testapp/*.java` (14 classes), Gradle wrapper files
+- Create: `testapp/settings.gradle`, `testapp/build.gradle`, `testapp/gradle.properties`, `testapp/app/build.gradle`, `testapp/app/src/main/AndroidManifest.xml`, `testapp/app/src/main/java/com/aecs/testapp/*.java` (13 classes), Gradle wrapper files
 - Test: `tests/test_integration_testapp.py`
 
 **Interfaces:**
