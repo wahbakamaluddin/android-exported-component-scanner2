@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.aecs.testapp.permission.INTERNAL"
+                android:protectionLevel="signature" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application android:label="aecs testapp">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".HiddenActivity" android:exported="true" />
+        <activity android:name=".ProtectedActivity" android:exported="true"
+                  android:permission="com.aecs.testapp.permission.INTERNAL" />
+        <activity android:name=".EchoActivity" android:exported="true" />
+        <activity android:name=".WebActivity" android:exported="true" />
+        <activity android:name=".RedirectActivity" android:exported="true" />
+
+        <provider android:name=".NotesProvider" android:authorities="com.aecs.testapp.notes"
+                  android:exported="true" />
+        <provider android:name=".SecureProvider" android:authorities="com.aecs.testapp.secure"
+                  android:exported="true" android:permission="com.aecs.testapp.permission.INTERNAL" />
+        <provider android:name=".FilesProvider" android:authorities="com.aecs.testapp.files"
+                  android:exported="true" />
+
+        <receiver android:name=".WriteReceiver" android:exported="true">
+            <intent-filter><action android:name="com.aecs.testapp.WRITE" /></intent-filter>
+        </receiver>
+        <receiver android:name=".ProtectedReceiver" android:exported="true"
+                  android:permission="com.aecs.testapp.permission.INTERNAL" />
+
+        <service android:name=".SyncService" android:exported="true" />
+        <service android:name=".BoundService" android:exported="true" />
+    </application>
+</manifest>
