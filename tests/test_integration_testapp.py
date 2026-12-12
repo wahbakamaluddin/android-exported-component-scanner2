@@ -23,6 +23,7 @@ EXPECTED = {
     ("SecureProvider", "provider-read"): "requires-privileged",
     ("FilesProvider", "provider-path-traversal"): "confirmed",
     ("WriteReceiver", "receiver-state-change"): "confirmed",
+    ("NoopReceiver", "receiver-state-change"): "candidate",
     ("ProtectedReceiver", "receiver-state-change"): "requires-privileged",
     ("SyncService", "service-start"): "confirmed",
     ("BoundService", "service-bind"): "candidate",
@@ -39,4 +40,8 @@ def test_scan_testapp(tmp_path):
     mismatches = {k: (want, got.get(k, {}).get("status")) for k, want in EXPECTED.items()
                   if got.get(k, {}).get("status") != want}
     assert not mismatches, mismatches
+    expected_confirmed = {k for k, v in EXPECTED.items() if v == "confirmed"}
+    extra_ok = {("WebActivity", "extra-input-reflected")}
+    confirmed = {k for k, f in got.items() if f["status"] == "confirmed"}
+    assert confirmed - extra_ok == expected_confirmed, (confirmed - extra_ok) ^ expected_confirmed
     assert any("reachable" in n for n in got[("HiddenActivity", "direct-launch")]["notes"])

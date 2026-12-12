@@ -4,6 +4,7 @@ import re
 import time
 from pathlib import Path
 
+from aecs.device.emulator import DeviceError
 from aecs.device.executor import Executor
 
 RESUMED_RE = re.compile(
@@ -11,6 +12,9 @@ RESUMED_RE = re.compile(
 DENIAL_MARKERS = ("Permission Denial", "SecurityException", "Requires permission",
                   "requires permission")
 SYSTEM_TAG_RE = re.compile(r"(?:^|\s)[VDIWEF]\s+Activity(?:Task)?Manager\S*\s*:")
+ALWAYS_NOISY_SUFFIXES = ("-shm", "-wal", "-journal")
+ALWAYS_NOISY_PREFIXES = ("app_webview/",)
+ALWAYS_NOISY_FILES = frozenset({"shared_prefs/WebViewChromiumPrefs.xml"})
 SHOT = "/sdcard/aecs_shot.png"
 UI = "/sdcard/aecs_ui.xml"
 
@@ -31,11 +35,16 @@ def app_log(log: str) -> str:
     return "\n".join(line for line in log.splitlines() if not SYSTEM_TAG_RE.search(line))
 
 
+def is_always_noisy(path: str) -> bool:
+    return (path.endswith(ALWAYS_NOISY_SUFFIXES) or path.startswith(ALWAYS_NOISY_PREFIXES)
+            or path in ALWAYS_NOISY_FILES)
+
+
 def diff_snapshots(before: dict[str, str], after: dict[str, str],
                    ignore: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
     changes: dict[str, str] = {}
     for path in before.keys() | after.keys():
-        if path in ignore:
+        if path in ignore or is_always_noisy(path):
             continue
         if path not in after:
             changes[path] = "removed"
@@ -74,10 +83,13 @@ class EvidenceCollector:
         return self.ex.shell(["cat", UI]).out
 
     def data_snapshot(self) -> dict[str, str]:
-        out = self.ex.root_shell([
+        r = self.ex.root_shell([
             "find", self.data_dir, "-type", "f",
             "-not", "-path", "*/cache/*", "-not", "-path", "*/code_cache/*",
-            "-exec", "md5sum", "{}", "+"]).out
+            "-exec", "md5sum", "{}", "+"])
+        if not r.ok and not r.out.strip():
+            raise DeviceError(f"could not snapshot {self.data_dir}: {r.err.strip()[:200] or 'no output'}")
+        out = r.out
         snap: dict[str, str] = {}
         prefix = self.data_dir + "/"
         for line in out.splitlines():

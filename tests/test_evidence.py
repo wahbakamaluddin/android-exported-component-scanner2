@@ -62,3 +62,22 @@ def test_app_log_drops_system_delivery_lines_keeps_app_lines():
     out = app_log(log)
     assert "ActivityTaskManager" not in out and "ActivityManager" not in out
     assert "D WebViewActivity: loading https://c.example/x" in out
+
+
+def test_data_snapshot_raises_when_command_fails():
+    import pytest
+    from aecs.device.emulator import DeviceError
+    from aecs.proc import Result
+
+    fake = FakeExecutor()
+    fake.root_shell = lambda args, timeout=60: Result(["root"], 1, "", "su: not found")
+    with pytest.raises(DeviceError, match="could not snapshot"):
+        EvidenceCollector(fake, "com.t").data_snapshot()
+
+
+def test_diff_ignores_webview_and_sqlite_sidecars_always():
+    before = {}
+    after = {p: "1" for p in ("app_webview/x", "a-wal", "a-shm", "a-journal",
+                              "shared_prefs/WebViewChromiumPrefs.xml")}
+    after["shared_prefs/real.xml"] = "1"
+    assert diff_snapshots(before, after) == {"shared_prefs/real.xml": "added"}

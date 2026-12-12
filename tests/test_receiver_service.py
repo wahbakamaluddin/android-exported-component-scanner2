@@ -17,7 +17,8 @@ public class S extends Service {
     public IBinder onBind(Intent intent) { return this.b; }
 }
 """
-CHANGED = ["", f"{MD5}  /data/data/com.t/shared_prefs/state.xml"]
+BASE = f"{MD5}  /data/data/com.t/files/base"
+CHANGED = [BASE, BASE, BASE + f"\n{MD5}  /data/data/com.t/shared_prefs/state.xml"]
 
 
 def _rcv():
@@ -99,3 +100,55 @@ def test_service_not_found_is_error(tmp_path):
     cand = Candidate(_svc(), "service-start", NO_PERM, params={"actions": [], "extras": {}})
     f = ServicePlugin().exploit(cand, make_ctx(fake, tmp_path))
     assert f.status is Status.ERROR
+
+
+class _FailingFind(FakeExecutor):
+    def __init__(self, ok_calls):
+        super().__init__({"root: find": f"{MD5}  /data/data/com.t/files/base"})
+        self.ok_calls, self.n = ok_calls, 0
+
+    def root_shell(self, args, timeout=60):
+        self.n += 1
+        if self.n > self.ok_calls:
+            r = super().root_shell(args, timeout)
+            return type(r)(r.cmd, 1, "", "su: failed")
+        return super().root_shell(args, timeout)
+
+
+def _noop_cand():
+    return Candidate(_rcv(), "receiver-state-change", NO_PERM, params={"actions": [], "extras": {}})
+
+
+def test_failed_after_snapshot_is_error_not_confirmed(tmp_path):
+    f = ReceiverPlugin().exploit(_noop_cand(), make_ctx(_FailingFind(2), tmp_path))
+    assert f.status is Status.ERROR
+
+
+def test_failed_before_snapshot_is_error_not_confirmed(tmp_path):
+    f = ReceiverPlugin().exploit(_noop_cand(), make_ctx(_FailingFind(0), tmp_path))
+    assert f.status is Status.ERROR
+
+
+def test_empty_after_snapshot_is_error(tmp_path):
+    fake = FakeExecutor({"root: find": [BASE, BASE, ""]})
+    f = ReceiverPlugin().exploit(_noop_cand(), make_ctx(fake, tmp_path))
+    assert f.status is Status.ERROR and any("empty" in n for n in f.notes)
+
+
+def test_file_changing_between_two_pre_send_snapshots_is_ignored(tmp_path):
+    fake = FakeExecutor({"root: find": [
+        f"{MD5}  /data/data/com.t/files/base\n{MD5}  /data/data/com.t/files/late",
+        f"{MD5}  /data/data/com.t/files/base\n{MD5[::-1]}  /data/data/com.t/files/late",
+        f"{MD5}  /data/data/com.t/files/base\n{MD5}  /data/data/com.t/files/late"]})
+    f = ReceiverPlugin().exploit(_noop_cand(), make_ctx(fake, tmp_path))
+    assert f.status is Status.CANDIDATE
+
+
+def test_webview_and_sqlite_sidecars_never_confirm(tmp_path):
+    base = f"{MD5}  /data/data/com.t/files/base"
+    noise = "\n".join(f"{MD5}  /data/data/com.t/{p}" for p in (
+        "app_webview/Default/Cookies", "files/db-wal", "databases/x-shm", "databases/x-journal",
+        "shared_prefs/WebViewChromiumPrefs.xml"))
+    fake = FakeExecutor({"root: find": [base, base, base + "\n" + noise]})
+    f = ReceiverPlugin().exploit(_noop_cand(), make_ctx(fake, tmp_path))
+    assert f.status is Status.CANDIDATE

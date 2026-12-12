@@ -28,6 +28,9 @@
         <receiver android:name=".WriteReceiver" android:exported="true">
             <intent-filter><action android:name="com.aecs.testapp.WRITE" /></intent-filter>
         </receiver>
+        <receiver android:name=".NoopReceiver" android:exported="true">
+            <intent-filter><action android:name="com.aecs.testapp.NOOP" /></intent-filter>
+        </receiver>
         <receiver android:name=".ProtectedReceiver" android:exported="true"
                   android:permission="com.aecs.testapp.permission.INTERNAL" />
 

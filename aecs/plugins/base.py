@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
+from aecs.device.emulator import DeviceError
 from aecs.device.evidence import EvidenceCollector, app_log, diff_snapshots, is_denied
 from aecs.device.executor import Executor
 from aecs.proc import Result
@@ -17,6 +18,7 @@ SHELL_UID = "shell (uid 2000)"
 AM_EXTRA_FLAGS = {"String": "--es", "Int": "--ei", "Long": "--el", "Boolean": "--ez", "Float": "--ef"}
 PROBE_NUMBERS = {"Int": "13371337", "Long": "13371337", "Boolean": "true", "Float": "13.37"}
 MAX_ACTIONS = 5
+SETTLE_SECONDS = 3
 
 
 class Plugin(Protocol):
@@ -139,13 +141,26 @@ def gate(comp: Component, perm: PermInfo) -> tuple[Status | None, list[str]]:
 def state_change(cand: Candidate, ctx: ExploitContext, send: Callable[[], list[str]],
                  probes: list[str]) -> Finding:
     """Snapshot app data, run send(), and confirm on a data change or a probe in logcat."""
-    before = ctx.evidence.data_snapshot()
+    try:
+        first = ctx.evidence.data_snapshot()
+        ctx.wait(SETTLE_SECONDS)
+        before = ctx.evidence.data_snapshot()
+    except DeviceError as e:
+        return ctx.finding(cand, Status.ERROR, [f"before-delivery snapshot failed: {e}"])
+    ignore = set(ctx.noisy) | set(diff_snapshots(first, before))
     outputs = send()
     ctx.wait(2)
-    after = ctx.evidence.data_snapshot()
+    try:
+        after = ctx.evidence.data_snapshot()
+    except DeviceError as e:
+        return ctx.finding(cand, Status.ERROR, [f"after-delivery snapshot failed: {e}"])
+    if bool(before) != bool(after):
+        return ctx.finding(cand, Status.ERROR, [
+            "app data snapshot was empty "
+            f"{'before' if not before else 'after'} delivery; cannot tell whether anything changed"])
     raw_log = ctx.evidence.logcat()
     log = app_log(raw_log)
-    changes = diff_snapshots(before, after, ctx.noisy)
+    changes = diff_snapshots(before, after, ignore)
     seen = [p for p in probes if p in log]
     c = cand.component
     log_denied = any("Permission Denial" in line and (c.name in line or f"/.{c.short}" in line)
